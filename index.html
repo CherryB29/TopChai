@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>TopChai - Pro Stack</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+    <style>
+        :root { --p: #3498db; --s: #e74c3c; --a: #f1c40f; --bg: #0f0f1a; }
+        body { margin: 0; overflow: hidden; font-family: 'Pretendard', sans-serif; background: var(--bg); color: white; touch-action: none; user-select: none; }
+        #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 100; }
+        .ptr { pointer-events: auto; }
+        
+        /* 로비 및 로고 */
+        #lobby { position: fixed; inset: 0; background: radial-gradient(circle, #1e272e, #0f0f1a); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; }
+        #logo { font-size: 60px; font-weight: 900; color: var(--a); margin-bottom: 5px; text-shadow: 0 0 20px rgba(241,196,15,0.4); }
+        #sub-logo { color: #576574; letter-spacing: 5px; margin-bottom: 30px; font-size: 14px; }
+        
+        /* 인원 리스트 */
+        #user-list-box { background: rgba(0,0,0,0.4); padding: 15px; border-radius: 15px; margin-bottom: 25px; width: 260px; text-align: center; border: 1px solid #3e5871; }
+        #user-count { color: #2ecc71; font-weight: bold; margin-bottom: 5px; }
+        #user-names { color: #bdc3c7; font-size: 12px; height: 40px; overflow-y: auto; }
+
+        #match-btn { background: #2ecc71; border: none; padding: 18px 50px; border-radius: 15px; font-size: 20px; font-weight: bold; color: white; cursor: pointer; box-shadow: 0 6px #27ae60; }
+        #match-btn:disabled { background: #95a5a6; box-shadow: none; }
+        
+        /* 게임 화면 UI */
+        #game-bar { display: flex; justify-content: space-between; padding: 20px; background: rgba(0,0,0,0.5); }
+        #height-display { font-size: 32px; font-weight: 900; color: var(--a); }
+        #controls { position: absolute; bottom: 0; width: 100%; background: rgba(20,20,35,0.95); display: none; flex-direction: column; align-items: center; padding: 20px 0; border-top: 3px solid var(--p); }
+        .shape-row { display: flex; gap: 15px; margin-bottom: 15px; }
+        .shape-box { width: 50px; height: 50px; border: 2px solid #333; border-radius: 12px; display: flex; justify-content: center; align-items: center; background: #1a1a2e; }
+        .shape-box.active { border-color: var(--p); background: rgba(52, 152, 219, 0.2); }
+        #ready-btn { background: #e67e22; border: none; padding: 12px 40px; border-radius: 25px; color: white; font-weight: bold; }
+        #overlay { position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.9); padding: 30px; border-radius: 20px; border: 2px solid var(--p); text-align: center; display: none; min-width: 200px; }
+        #timer { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); font-size: 80px; font-weight: 900; display: none; }
+
+        .ico-c { width: 22px; height: 22px; border-radius: 50%; background: var(--a); }
+        .ico-r { width: 22px; height: 22px; background: var(--p); }
+        .ico-t { width: 0; height: 0; border-left: 11px solid transparent; border-right: 11px solid transparent; border-bottom: 22px solid #e67e22; }
+    </style>
+</head>
+<body>
+
+<div id="lobby">
+    <div id="logo">TopChai</div>
+    <div id="sub-logo">PHYSICS STACK</div>
+    <div id="user-list-box">
+        <div id="user-count">연결 중...</div>
+        <div id="user-names">정보를 불러오고 있습니다.</div>
+    </div>
+    <button id="match-btn" class="ptr">매칭 시작</button>
+    <div id="status-msg" style="margin-top:20px; color:var(--a); font-weight:bold;"></div>
+</div>
+
+<div id="ui">
+    <div id="game-bar">
+        <div id="score-text">나: 0 | 상대: 0</div>
+        <div id="height-display">0px</div>
+        <div id="round-text">RD 1/4</div>
+    </div>
+    <div id="timer">15</div>
+    <div id="overlay" class="ptr"></div>
+    <div id="controls" class="ptr">
+        <div id="angle-ui" style="width:80%; margin-bottom:15px; display:none;">
+            <input type="range" id="angle-slider" min="0" max="359" value="0" style="width:100%;">
+        </div>
+        <div class="shape-row">
+            <div class="shape-box active" data-type="C"><div class="ico-c"></div></div>
+            <div class="shape-box" data-type="R"><div class="ico-r"></div></div>
+            <div class="shape-box" data-type="T"><div class="ico-t"></div></div>
+        </div>
+        <button id="ready-btn">준비 완료 (0/5)</button>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-app.js";
+    import { getDatabase, ref, set, onValue, update, remove, runTransaction, onDisconnect, get, off } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-database.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-auth.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyAg_WgHcB_eEfiO3acpc3Nf4o0f7PwDQkU",
+        authDomain: "topchai-4577d.firebaseapp.com",
+        projectId: "topchai-4577d",
+        databaseURL: "https://topchai-4577d-default-rtdb.firebaseio.com" 
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const auth = getAuth(app);
+
+    const { Engine, Render, Runner, Bodies, Composite, Body, Events, Collision, Query } = Matter;
+    const engine = Engine.create({ positionIterations: 8, velocityIterations: 8 });
+    const render = Render.create({
+        element: document.body, engine: engine,
+        options: { width: window.innerWidth, height: window.innerHeight, wireframes: false, background: '#0f0f1a' }
+    });
+    const runner = Runner.create();
+    const SCALE = window.innerWidth / 800;
+
+    const ground = Bodies.rectangle(window.innerWidth/2, window.innerHeight - 80*SCALE, window.innerWidth, 60*SCALE, { 
+        isStatic: true, friction: 1, render: { fillStyle: '#1e272e' } 
+    });
+    Composite.add(engine.world, ground);
+
+    let myId, roomId, oppId, myTeam, isHost, myNick;
+    let myBlocks = [], currentRound = 1, gameStatus = "LOBBY", myScore = 0, oppScore = 0;
+    let selectedType = 'C', selectedBlock = null, dragPreview = null, isFinished = false;
+
+    // 닉네임 생성
+    const adjs = ["신속한", "단단한", "영리한", "거대한", "날카로운"];
+    const nouns = ["빌더", "마스터", "스택커", "플레이어", "에이스"];
+    myNick = adjs[Math.floor(Math.random()*adjs.length)] + " " + nouns[Math.floor(Math.random()*nouns.length)];
+
+    signInAnonymously(auth).then(user => {
+        myId = user.user.uid;
+        setupPresence();
+        document.getElementById('match-btn').onclick = startMatch;
+    });
+
+    function setupPresence() {
+        onValue(ref(db, ".info/connected"), (snap) => {
+            if (snap.val() === true) {
+                const statusRef = ref(db, `users/${myId}`);
+                onDisconnect(statusRef).remove();
+                set(statusRef, { name: myNick, online: true });
+            }
+        });
+        onValue(ref(db, 'users'), (snap) => {
+            const users = snap.val() || {};
+            const names = Object.values(users).map(u => u.name).join(", ");
+            document.getElementById('user-count').innerText = `접속 중: ${Object.keys(users).length}명`;
+            document.getElementById('user-names').innerText = names || "대기 중...";
+        });
+    }
+
+    async function startMatch() {
+        document.getElementById('match-btn').disabled = true;
+        document.getElementById('status-msg').innerText = "상대 찾는 중...";
+        const waitRef = ref(db, 'match/waiting');
+        const snap = await get(waitRef);
+        const waitId = snap.val();
+
+        if (waitId && waitId !== myId) {
+            const res = await runTransaction(waitRef, (c) => (c === waitId ? null : c));
+            if (res.committed) {
+                roomId = 'room_' + Date.now();
+                await set(ref(db, `rooms/${roomId}`), {
+                    status: "PLAYING", round: 1, players: { [myId]: { r: false }, [waitId]: { r: false } }
+                });
+                await set(ref(db, `match/found/${waitId}`), roomId);
+                initGame();
+            } else startMatch();
+        } else {
+            await set(waitRef, myId);
+            onDisconnect(waitRef).remove();
+            const foundRef = ref(db, `match/found/${myId}`);
+            // 에러 방지용 리스너 수정
+            const unsub = onValue(foundRef, (s) => {
+                if(s.exists()){
+                    roomId = s.val();
+                    off(foundRef); // 리스너 즉시 제거
+                    remove(foundRef);
+                    initGame();
+                }
+            });
+        }
+    }
+
+    function initGame() {
+        document.getElementById('lobby').style.display = 'none';
+        Render.run(render); Runner.run(runner, engine);
+        
+        onValue(ref(db, `rooms/${roomId}`), (snap) => {
+            const data = snap.val(); if (!data) return;
+            const ids = Object.keys(data.players);
+            isHost = (myId === ids[0]); myTeam = isHost ? "BLUE" : "RED"; oppId = ids.find(i => i !== myId);
+
+            if (data.round !== currentRound) { currentRound = data.round; startRound(); }
+            if (gameStatus === "PREPARING" && data.players[myId].r && data.players[oppId].r) {
+                simulate(data.players[oppId].b || []);
+            }
+        });
+        startRound();
+    }
+
+    function startRound() {
+        gameStatus = "PREPARING"; isFinished = false; myBlocks = [];
+        Composite.clear(engine.world, false); Composite.add(engine.world, ground);
+        document.getElementById('round-text').innerText = `RD ${currentRound}/4`;
+        document.getElementById('controls').style.display = 'flex';
+        document.getElementById('overlay').style.display = 'none';
+        document.getElementById('ready-btn').innerText = "준비 완료 (0/5)";
+        timer(15);
+    }
+
+    function timer(sec) {
+        const el = document.getElementById('timer'); el.style.display = 'block';
+        let left = sec;
+        const inv = setInterval(() => {
+            el.innerText = left;
+            if (left <= 0 || gameStatus !== "PREPARING") { clearInterval(inv); el.style.display = 'none'; if(gameStatus === "PREPARING") sendReady(); }
+            left--;
+        }, 1000);
+    }
+
+    function sendReady() {
+        const data = myBlocks.map(b => ({ x: b.position.x/SCALE, y: b.position.y/SCALE, t: b.bType, a: b.angle }));
+        update(ref(db, `rooms/${roomId}/players/${myId}`), { b: data, r: true });
+        document.getElementById('controls').style.display = 'none';
+        document.getElementById('overlay').innerText = "상대방 대기 중...";
+        document.getElementById('overlay').style.display = 'block';
+    }
+
+    function simulate(oppData) {
+        gameStatus = "SIM";
+        document.getElementById('overlay').style.display = 'none';
+        const oppTeam = myTeam === "BLUE" ? "RED" : "BLUE";
+        oppData.forEach(d => {
+            const b = createBlock(d.x*SCALE, d.y*SCALE, d.t, oppTeam);
+            Body.setAngle(b, d.a); Composite.add(engine.world, b);
+        });
+        Composite.allBodies(engine.world).forEach(b => { if(b !== ground) Body.setStatic(b, false); });
+        setTimeout(finish, 5000);
+    }
+
+    async function finish() {
+        if (isFinished) return; isFinished = true;
+        let myMax = 0, oppMax = 0;
+        const floorY = ground.position.y - 30*SCALE;
+        Composite.allBodies(engine.world).forEach(b => {
+            if (b === ground) return;
+            const h = Math.max(0, (floorY - b.bounds.min.y) / SCALE);
+            if (b.team === myTeam) myMax = Math.max(myMax, h); else oppMax = Math.max(oppMax, h);
+        });
+
+        if (isHost) {
+            await set(ref(db, `rooms/${roomId}/scores/rd${currentRound}`), { 
+                [myTeam]: Math.round(myMax), 
+                [myTeam === "BLUE" ? "RED" : "BLUE"]: Math.round(oppMax) 
+            });
+        }
+
+        // 서버 점수 확인 루프 (동기화 핵심)
+        const check = setInterval(async () => {
+            const s = await get(ref(db, `rooms/${roomId}/scores/rd${currentRound}`));
+            if (s.exists()) {
+                clearInterval(check);
+                const d = s.val(); const sm = d[myTeam], so = d[myTeam==="BLUE"?"RED":"BLUE"];
+                myScore += sm; oppScore += so;
+                document.getElementById('score-text').innerText = `나: ${myScore} | 상대: ${oppScore}`;
+                const ov = document.getElementById('overlay');
+                ov.innerHTML = `<span style="color:var(--p)">나: +${sm}px</span><br><span style="color:var(--s)">상대: +${so}px</span>`;
+                ov.style.display = 'block';
+                setTimeout(() => {
+                    if (currentRound < 4) {
+                        if (isHost) update(ref(db, `rooms/${roomId}`), { round: currentRound + 1 });
+                        update(ref(db, `rooms/${roomId}/players/${myId}`), { r: false });
+                    } else showFinal();
+                }, 3000);
+            }
+        }, 500);
+    }
+
+    function showFinal() {
+        const ov = document.getElementById('overlay');
+        const win = myScore > oppScore ? "승리! 🏆" : (myScore < oppScore ? "패배.. 💀" : "무승부! 🤝");
+        ov.innerHTML = `<h1>${win}</h1>최종 점수<br>${myScore} : ${oppScore}`;
+        ov.style.display = 'block';
+        setTimeout(() => location.reload(), 8000);
+    }
+
+    function createBlock(x, y, type, team) {
+        const color = team === "BLUE" ? "#3498db" : "#e74c3c";
+        const size = 26 * SCALE;
+        const opts = { isStatic: true, friction: 0.8, restitution: 0.1, render: { fillStyle: color } };
+        let b;
+        if (type === 'C') b = Bodies.circle(x, y, size, opts);
+        else if (type === 'R') b = Bodies.rectangle(x, y, size*2, size*2, opts);
+        else b = Bodies.polygon(x, y, 3, size*1.4, opts);
+        b.bType = type; b.team = team;
+        return b;
+    }
+
+    window.addEventListener('touchstart', (e) => {
+        if (gameStatus !== "PREPARING" || e.target.closest('.ptr')) return;
+        const t = e.touches[0];
+        const hit = Query.point(myBlocks, { x: t.clientX, y: t.clientY });
+        if (hit.length > 0) { select(hit[0]); }
+        else if (myBlocks.length < 5) {
+            deselect(); dragPreview = createBlock(t.clientX, t.clientY, selectedType, myTeam);
+            dragPreview.render.opacity = 0.5; Composite.add(engine.world, dragPreview);
+        }
+    });
+
+    window.addEventListener('touchmove', (e) => {
+        if (!dragPreview) return;
+        const t = e.touches[0]; Body.setPosition(dragPreview, { x: t.clientX, y: t.clientY });
+        const fail = Collision.collides(dragPreview, ground) || t.clientY > window.innerHeight - 150*SCALE;
+        dragPreview.render.fillStyle = fail ? '#ff4757' : (myTeam === "BLUE" ? "#3498db" : "#e74c3c");
+    });
+
+    window.addEventListener('touchend', (e) => {
+        if (!dragPreview) return;
+        const t = e.changedTouches[0];
+        if (!(Collision.collides(dragPreview, ground) || t.clientY > window.innerHeight - 150*SCALE)) {
+            const b = createBlock(dragPreview.position.x, dragPreview.position.y, selectedType, myTeam);
+            Body.setAngle(b, dragPreview.angle); Composite.add(engine.world, b);
+            myBlocks.push(b); select(b);
+            document.getElementById('ready-btn').innerText = `준비 완료 (${myBlocks.length}/5)`;
+        }
+        Composite.remove(engine.world, dragPreview); dragPreview = null;
+    });
+
+    function select(b) {
+        deselect(); selectedBlock = b; b.render.strokeStyle = '#fff'; b.render.lineWidth = 3;
+        document.getElementById('angle-ui').style.display = 'block';
+        document.getElementById('angle-slider').value = Math.round(b.angle * 180 / Math.PI) % 360;
+    }
+    function deselect() { if(selectedBlock) { selectedBlock.render.lineWidth = 0; selectedBlock = null; } document.getElementById('angle-ui').style.display = 'none'; }
+
+    document.getElementById('angle-slider').oninput = (e) => { if(selectedBlock) Body.setAngle(selectedBlock, (e.target.value * Math.PI) / 180); };
+    document.querySelectorAll('.shape-box').forEach(box => {
+        box.onclick = () => { selectedType = box.dataset.type; document.querySelectorAll('.shape-box').forEach(b => b.classList.remove('active')); box.classList.add('active'); deselect(); };
+    });
+    document.getElementById('ready-btn').onclick = sendReady;
+    Events.on(runner, 'afterUpdate', () => {
+        let m = 0; const f = ground.position.y - 30*SCALE;
+        Composite.allBodies(engine.world).forEach(b => { if(b !== ground) m = Math.max(m, (f - b.bounds.min.y) / SCALE); });
+        document.getElementById('height-display').innerText = Math.round(m) + "px";
+    });
+</script>
+</body>
+</html>
